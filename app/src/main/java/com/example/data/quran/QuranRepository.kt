@@ -20,7 +20,9 @@ data class DownloadProgress(
 class QuranRepository(
     private val quranDao: QuranDao,
     private val bookmarkDao: BookmarkDao,
-    private val remoteApi: QuranRemoteApi
+    private val remoteApi: QuranRemoteApi,
+    private val quranComLineRepository: QuranComLineRepository? = null,
+    private val bundledLoader: BundledMedinaMushafLoader? = null
 ) {
     fun observeSurahVerses(surahNumber: Int): Flow<List<QuranVerseEntity>> =
         quranDao.observeSurahVerses(surahNumber)
@@ -41,7 +43,20 @@ class QuranRepository(
         bookmarkDao.observeIsBookmarked(surah, ayah)
 
     suspend fun ensureStarterDataSeeded() = withContext(Dispatchers.IO) {
-        if (quranDao.getSurahVerses(1).isEmpty()) {
+        val currentCount = quranDao.getTotalVerseCount()
+        if (currentCount < 6236) {
+            val bundledVerses = bundledLoader?.getAllVerses().orEmpty()
+            if (bundledVerses.isNotEmpty()) {
+                bundledVerses.chunked(800).forEach { batch ->
+                    quranDao.insertVerses(batch)
+                }
+                return@withContext
+            }
+        }
+        if (quranDao.getSurahVerses(1).isEmpty() ||
+            quranDao.getPageVerses(2).isEmpty() ||
+            quranDao.getPageVerses(3).isEmpty()
+        ) {
             quranDao.insertVerses(QuranMetadata.bundledStarterVerses)
         }
     }
@@ -53,26 +68,47 @@ class QuranRepository(
             if (existing.size >= expectedCount) {
                 return@withContext Result.success(existing)
             }
-            fetchSurahFromRemote(surahNumber)
+            val bundled = bundledLoader?.getSurahVerses(surahNumber).orEmpty()
+            if (bundled.size >= expectedCount) {
+                quranDao.insertVerses(bundled)
+                return@withContext Result.success(bundled)
+            }
+            fetchSurahFromRemote(surahNumber).recoverCatching { err ->
+                if (existing.isNotEmpty()) existing else throw err
+            }
         }
 
     suspend fun fetchAndCachePageIfMissing(pageNumber: Int): Result<List<QuranVerseEntity>> =
         withContext(Dispatchers.IO) {
-            val existing = quranDao.getPageVerses(pageNumber)
-            val surahsOnPage = QuranMetadata.surahsOnPage(pageNumber)
+            val clamped = pageNumber.coerceIn(1, QuranMetadata.TOTAL_MUSHAF_PAGES)
+            val existing = quranDao.getPageVerses(clamped)
+            val surahsOnPage = QuranMetadata.surahsOnPage(clamped)
             val allSurahsFullyCached = surahsOnPage.isNotEmpty() && surahsOnPage.all { surah ->
                 quranDao.getSurahVerses(surah.number).size >= surah.ayahCount
             }
             if (existing.isNotEmpty() && allSurahsFullyCached) {
                 return@withContext Result.success(existing)
             }
-            fetchPageFromRemote(pageNumber).recoverCatching { err ->
+            val bundledPage = bundledLoader?.getPageVerses(clamped).orEmpty()
+            if (bundledPage.isNotEmpty()) {
+                quranDao.insertVerses(bundledPage)
+                return@withContext Result.success(bundledPage)
+            }
+            fetchPageFromRemote(clamped).recoverCatching { err ->
                 if (existing.isNotEmpty()) existing else throw err
             }
         }
 
     suspend fun fetchSurahFromRemote(surahNumber: Int): Result<List<QuranVerseEntity>> =
         withContext(Dispatchers.IO) {
+            val quranComResult = quranComLineRepository?.fetchChapterFromQuranCom(surahNumber)
+            if (quranComResult != null && quranComResult.isSuccess) {
+                val entities = quranComResult.getOrThrow().verses
+                if (entities.isNotEmpty()) {
+                    quranDao.insertVerses(entities)
+                    return@withContext Result.success(entities)
+                }
+            }
             runCatching {
                 val response = remoteApi.getSurahArabicAndEnglish(surahNumber)
                 val arabicEdition = response.data.getOrNull(0)
@@ -90,7 +126,7 @@ class QuranRepository(
                         surahNumber = surahNumber,
                         ayahNumber = arAyah.numberInSurah,
                         arabicText = cleanArabic,
-                        englishTranslation = enText,
+                        englishTranslation = QuranScriptFormatter.stripTranslationHtml(enText),
                         juzNumber = arAyah.juz,
                         pageNumber = arAyah.page.coerceIn(1, 604)
                     )
@@ -102,8 +138,17 @@ class QuranRepository(
 
     suspend fun fetchPageFromRemote(pageNumber: Int): Result<List<QuranVerseEntity>> =
         withContext(Dispatchers.IO) {
+            val clamped = pageNumber.coerceIn(1, 604)
+            val quranComResult = quranComLineRepository?.fetchPageFromQuranCom(clamped)
+            if (quranComResult != null && quranComResult.isSuccess) {
+                val entities = quranComResult.getOrThrow().verses
+                if (entities.isNotEmpty()) {
+                    quranDao.insertVerses(entities)
+                    return@withContext Result.success(entities)
+                }
+            }
             runCatching {
-                val response = remoteApi.getMushafPageArabicAndEnglish(pageNumber.coerceIn(1, 604))
+                val response = remoteApi.getMushafPageArabicAndEnglish(clamped)
                 val arabicEdition = response.data.getOrNull(0)
                     ?: error("Arabic Mushaf page missing")
                 val englishEdition = response.data.getOrNull(1)
@@ -119,7 +164,7 @@ class QuranRepository(
                         surahNumber = arAyah.surah.number,
                         ayahNumber = arAyah.numberInSurah,
                         arabicText = cleanArabic,
-                        englishTranslation = enText,
+                        englishTranslation = QuranScriptFormatter.stripTranslationHtml(enText),
                         juzNumber = arAyah.juz,
                         pageNumber = arAyah.page.coerceIn(1, 604)
                     )
@@ -159,7 +204,10 @@ class QuranRepository(
     }
 
     suspend fun searchVerses(query: String): List<QuranVerseEntity> = withContext(Dispatchers.IO) {
-        if (query.isBlank()) emptyList() else quranDao.searchVerses(query.trim())
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
+        val bundledHits = bundledLoader?.searchVerses(trimmed).orEmpty()
+        if (bundledHits.isNotEmpty()) bundledHits else quranDao.searchVerses(trimmed)
     }
 
     suspend fun setBookmark(verse: QuranVerseEntity, bookmarked: Boolean) = withContext(Dispatchers.IO) {
@@ -178,5 +226,35 @@ class QuranRepository(
         } else {
             bookmarkDao.deleteBySurahAyah(verse.surahNumber, verse.ayahNumber)
         }
+    }
+
+    suspend fun setPageBookmark(pageNumber: Int, bookmarked: Boolean) = withContext(Dispatchers.IO) {
+        val clamped = pageNumber.coerceIn(1, QuranMetadata.TOTAL_MUSHAF_PAGES)
+        if (bookmarked) {
+            val surahs = QuranMetadata.surahsOnPage(clamped)
+            val primarySurah = surahs.firstOrNull() ?: QuranMetadata.surahByNumber(1)
+            val juz = QuranMetadata.juzForPage(clamped).number
+            val hizb = QuranScriptFormatter.hizbForPage(clamped)
+            val cachedSnippet = quranDao.getPageVerses(clamped).firstOrNull()?.arabicText
+                ?.takeIf { it.isNotBlank() }
+                ?: bundledLoader?.getPageVerses(clamped)?.firstOrNull()?.arabicText?.takeIf { it.isNotBlank() }
+                ?: "صفحة ${QuranScriptFormatter.toArabicIndic(clamped)} • الجزء ${QuranScriptFormatter.toArabicIndic(juz)} • الحزب ${QuranScriptFormatter.toArabicIndic(hizb)}"
+            bookmarkDao.upsert(
+                BookmarkEntity(
+                    surahNumber = 0,
+                    ayahNumber = clamped,
+                    surahNameEn = primarySurah.nameEn,
+                    surahNameAr = primarySurah.nameAr,
+                    arabicSnippet = cachedSnippet,
+                    createdAtEpochMs = System.currentTimeMillis()
+                )
+            )
+        } else {
+            bookmarkDao.deleteBySurahAyah(0, clamped)
+        }
+    }
+
+    suspend fun removeBookmarkEntry(bookmark: BookmarkEntity) = withContext(Dispatchers.IO) {
+        bookmarkDao.deleteBySurahAyah(bookmark.surahNumber, bookmark.ayahNumber)
     }
 }

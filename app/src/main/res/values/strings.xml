@@ -10,6 +10,12 @@
     <string name="widget_qibla_circle_desc">Expressive Qibla direction circle — tap for live compass</string>
     <string name="widget_timetable_label">Prayer Timetable</string>
     <string name="widget_timetable_desc">Today\'s 5 daily prayer times — reshapes to any size</string>
-    <string name="widget_quran_listen_label">Quran Listen</string>
-    <string name="widget_quran_listen_desc">Expressive Quran audio disc widget — tap center to open Surah player or tap button to pause/stop</string>
+    <string name="widget_day_card_label">Day card</string>
+    <string name="widget_day_card_desc">Weekday with the date — tap to open phone calendar</string>
+    <string name="widget_transparent_month_label">Calligraphy Month</string>
+    <string name="widget_transparent_month_desc">Expressive Material 3 Arabic calligraphy month, day number, and date</string>
+    <string name="widget_transparent_quran_label">Calligraphy Quran Ayah</string>
+    <string name="widget_transparent_quran_desc">Expressive Material 3 Quranic ayah in Madina script — tap to switch verse</string>
+    <string name="widget_transparent_weekday_label">Calligraphy Weekday</string>
+    <string name="widget_transparent_weekday_desc">Expressive Material 3 Arabic calligraphy weekday and date</string>
 </resources>

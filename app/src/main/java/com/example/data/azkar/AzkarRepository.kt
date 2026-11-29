@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 enum class AzkarCategory {
-    MORNING, EVENING, AFTER_PRAYER, SLEEP_AND_DAILY, GENERAL
+    MORNING, EVENING, AFTER_PRAYER, SLEEP_AND_DAILY, GENERAL, WAKING_UP, MOSQUE_AND_HOME
 }
 
 data class AzkarItem(
@@ -20,7 +20,10 @@ data class AzkarItem(
     val translationEn: String,
     val referenceEn: String,
     val referenceAr: String,
-    val repeatTarget: Int
+    val repeatTarget: Int,
+    val titleAr: String = "",
+    val titleEn: String = "",
+    val fadlAr: String = ""
 )
 
 data class TasbeehPreset(
@@ -77,6 +80,12 @@ class AzkarRepository(private val dhikrDao: DhikrDao) {
         val azkarItems: List<AzkarItem> get() = AzkarCatalog.azkarItems
 
         val dailyVerses = listOf(
+            DailyVerseItem(
+                arabicText = "وَاسْتَعِينُوا بِالصَّبْرِ وَالصَّلَاةِ",
+                translationEn = "And seek help through patience and prayer",
+                referenceEn = "Al-Baqarah 2:45",
+                referenceAr = "البقرة ٤٥"
+            ),
             DailyVerseItem(
                 arabicText = "فَٱذْكُرُونِىٓ أَذْكُرْكُمْ وَٱشْكُرُوا۟ لِى وَلَا تَكْفُرُونِ",
                 translationEn = "So remember Me; I will remember you. And be grateful to Me and do not deny Me.",

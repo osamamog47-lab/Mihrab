@@ -14,6 +14,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.APP_CALENDAR" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="content" android:host="com.android.calendar" />
+        </intent>
+    </queries>
+
     <application
         android:name=".MihrabApplication"
         android:allowBackup="true"
@@ -53,6 +64,7 @@
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
             </intent-filter>
         </receiver>
 
@@ -93,6 +105,18 @@
         </receiver>
 
         <receiver
+            android:name=".widgets.DayCardWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_day_card_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/day_card_widget_info" />
+        </receiver>
+
+        <receiver
             android:name=".widgets.QiblaCircleWidgetReceiver"
             android:exported="true"
             android:label="@string/widget_qibla_circle_label">
@@ -117,15 +141,39 @@
         </receiver>
 
         <receiver
-            android:name=".widgets.QuranListenWidgetReceiver"
+            android:name=".widgets.CalligraphyMonthWidgetReceiver"
             android:exported="true"
-            android:label="@string/widget_quran_listen_label">
+            android:label="@string/widget_transparent_month_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/quran_listen_widget_info" />
+                android:resource="@xml/transparent_month_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.TransparentQuranVerseWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_transparent_quran_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/transparent_quran_verse_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widgets.CalligraphyWeekdayWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_transparent_weekday_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/transparent_weekday_widget_info" />
         </receiver>
     </application>
 

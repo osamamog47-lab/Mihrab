@@ -55,6 +55,7 @@ import com.example.presentation.qibla.QiblaScreen
 import com.example.presentation.quran.QuranScreen
 import com.example.presentation.quran.QuranViewModel
 import com.example.presentation.settings.SettingsScreen
+import com.example.presentation.settings.WidgetsPreviewScreen
 import com.example.widgets.WidgetDestinations
 import kotlinx.serialization.Serializable
 
@@ -64,6 +65,7 @@ import kotlinx.serialization.Serializable
 @Serializable object DhikrRoute
 @Serializable object SettingsRoute
 @Serializable object CalendarRoute
+@Serializable object WidgetsPreviewRoute
 
 @Composable
 fun AppNavigation(
@@ -72,7 +74,6 @@ fun AppNavigation(
     quranViewModel: QuranViewModel,
     dhikrViewModel: DhikrViewModel,
     widgetDestination: String? = null,
-    widgetSurahNumber: Int = 0,
     widgetRequestNonce: Int = 0
 ) {
     val strings = LocalStrings.current
@@ -103,7 +104,13 @@ fun AppNavigation(
         SliderNavItem(SettingsRoute, strings.navSettings, Icons.Filled.Settings, Icons.Outlined.Settings, "nav_settings")
     )
 
-    val isFullScreenSubRoute = currentDest?.hasRoute<CalendarRoute>() == true
+    // Reading-first: hide the app bottom bar / rail while the mushaf reader is open so the
+    // page owns the whole screen; leaving the reader (back) restores navigation.
+    val isQuranReaderOpen = currentDest?.hasRoute<QuranRoute>() == true &&
+        (quranUiState.selectedSurahNumber != null || quranUiState.selectedMushafPage != null)
+    val isFullScreenSubRoute = currentDest?.hasRoute<CalendarRoute>() == true ||
+        currentDest?.hasRoute<WidgetsPreviewRoute>() == true ||
+        isQuranReaderOpen
     val selectedIndex = navItems.indexOfFirst { currentDest?.hasRoute(it.route::class) == true }
         .let { if (it >= 0) it else 0 }
 
@@ -118,8 +125,6 @@ fun AppNavigation(
     }
 
     var handledWidgetNonce by remember { mutableIntStateOf(0) }
-    var openListenPlayerNonce by remember { mutableIntStateOf(0) }
-    var openListenSurahNumber by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(widgetDestination, widgetRequestNonce, currentDest) {
         if (currentDest != null && widgetRequestNonce > handledWidgetNonce && !widgetDestination.isNullOrBlank()) {
@@ -131,14 +136,6 @@ fun AppNavigation(
                     navController.navigate(CalendarRoute) {
                         launchSingleTop = true
                     }
-                }
-                WidgetDestinations.QURAN_LISTEN -> {
-                    val targetSurah = if (widgetSurahNumber > 0) widgetSurahNumber else quranUiState.prefs.lastReadSurah.coerceIn(1, 114)
-                    quranViewModel.closeSurahReader()
-                    quranViewModel.selectSurahForListenPlayer(targetSurah)
-                    openListenSurahNumber = targetSurah
-                    openListenPlayerNonce += 1
-                    navigateTopLevel(QuranRoute)
                 }
             }
         }
@@ -215,9 +212,7 @@ fun AppNavigation(
                     composable<QuranRoute> {
                         QuranScreen(
                             uiState = quranUiState,
-                            viewModel = quranViewModel,
-                            openListenSurahNumber = openListenSurahNumber,
-                            openListenPlayerNonce = openListenPlayerNonce
+                            viewModel = quranViewModel
                         )
                     }
                     composable<DhikrRoute> {
@@ -230,7 +225,19 @@ fun AppNavigation(
                         SettingsScreen(
                             uiState = mainUiState,
                             viewModel = mainViewModel,
-                            onOpenCityPicker = { showCityPicker = true }
+                            onOpenCityPicker = { showCityPicker = true },
+                            onOpenWidgets = {
+                                navController.navigate(WidgetsPreviewRoute) {
+                                    launchSingleTop = true
+                                }
+                            }
+                        )
+                    }
+                    composable<WidgetsPreviewRoute> {
+                        WidgetsPreviewScreen(
+                            uiState = mainUiState,
+                            viewModel = mainViewModel,
+                            onBack = { navController.popBackStack() }
                         )
                     }
                     composable<CalendarRoute> {

@@ -67,9 +67,12 @@ data class UserPreferences(
     val quranSimpleScript: Boolean = false,
     val lastReadSurah: Int = 1,
     val lastReadAyah: Int = 1,
-    val selectedReciterId: String = "ar.alafasy",
+    val lastReadPage: Int = 1,
+    val selectedReciterId: String = "ar.husary",
     val tasbeehDailyGoal: Int = 100,
-    val quranWidgetVerseIndex: Int = 0
+    val quranWidgetVerseIndex: Int = 0,
+    val monthWidgetShowBottomDate: Boolean = true,
+    val weekdayWidgetShowBottomDate: Boolean = true
 ) {
     fun isPrayerNotificationEnabled(type: PrayerType): Boolean = when (type) {
         PrayerType.FAJR -> notifyFajr
@@ -122,9 +125,12 @@ class UserPreferencesDataStore(private val context: Context) {
         val QURAN_SIMPLE_SCRIPT = booleanPreferencesKey("quran_simple_script")
         val LAST_SURAH = intPreferencesKey("last_surah")
         val LAST_AYAH = intPreferencesKey("last_ayah")
+        val LAST_PAGE = intPreferencesKey("last_read_page")
         val RECITER = stringPreferencesKey("reciter")
         val TASBEEH_GOAL = intPreferencesKey("tasbeeh_goal")
         val QURAN_WIDGET_VERSE_INDEX = intPreferencesKey("quran_widget_verse_index")
+        val MONTH_WIDGET_SHOW_BOTTOM_DATE = booleanPreferencesKey("month_widget_show_bottom_date")
+        val WEEKDAY_WIDGET_SHOW_BOTTOM_DATE = booleanPreferencesKey("weekday_widget_show_bottom_date")
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.dataStore.data.map { p ->
@@ -169,9 +175,12 @@ class UserPreferencesDataStore(private val context: Context) {
             quranSimpleScript = p[Keys.QURAN_SIMPLE_SCRIPT] ?: false,
             lastReadSurah = p[Keys.LAST_SURAH] ?: 1,
             lastReadAyah = p[Keys.LAST_AYAH] ?: 1,
-            selectedReciterId = p[Keys.RECITER] ?: "ar.alafasy",
+            lastReadPage = (p[Keys.LAST_PAGE] ?: 1).coerceIn(1, 604),
+            selectedReciterId = p[Keys.RECITER] ?: "ar.husary",
             tasbeehDailyGoal = p[Keys.TASBEEH_GOAL] ?: 100,
-            quranWidgetVerseIndex = p[Keys.QURAN_WIDGET_VERSE_INDEX] ?: 0
+            quranWidgetVerseIndex = p[Keys.QURAN_WIDGET_VERSE_INDEX] ?: 0,
+            monthWidgetShowBottomDate = p[Keys.MONTH_WIDGET_SHOW_BOTTOM_DATE] ?: true,
+            weekdayWidgetShowBottomDate = p[Keys.WEEKDAY_WIDGET_SHOW_BOTTOM_DATE] ?: true
         )
     }
 
@@ -206,9 +215,43 @@ class UserPreferencesDataStore(private val context: Context) {
         return nextIdx
     }
 
+    suspend fun updateMonthWidgetShowBottomDate(show: Boolean) = edit {
+        it[Keys.MONTH_WIDGET_SHOW_BOTTOM_DATE] = show
+    }
+
+    suspend fun updateWeekdayWidgetShowBottomDate(show: Boolean) = edit {
+        it[Keys.WEEKDAY_WIDGET_SHOW_BOTTOM_DATE] = show
+    }
+
+    suspend fun toggleMonthWidgetBottomDate(): Boolean {
+        var nextValue = true
+        edit { prefs ->
+            val current = prefs[Keys.MONTH_WIDGET_SHOW_BOTTOM_DATE] ?: true
+            nextValue = !current
+            prefs[Keys.MONTH_WIDGET_SHOW_BOTTOM_DATE] = nextValue
+        }
+        return nextValue
+    }
+
+    suspend fun toggleWeekdayWidgetBottomDate(): Boolean {
+        var nextValue = true
+        edit { prefs ->
+            val current = prefs[Keys.WEEKDAY_WIDGET_SHOW_BOTTOM_DATE] ?: true
+            nextValue = !current
+            prefs[Keys.WEEKDAY_WIDGET_SHOW_BOTTOM_DATE] = nextValue
+        }
+        return nextValue
+    }
+
     suspend fun updateLastRead(surah: Int, ayah: Int) = edit {
-        it[Keys.LAST_SURAH] = surah
-        it[Keys.LAST_AYAH] = ayah
+        it[Keys.LAST_SURAH] = surah.coerceIn(1, 114)
+        it[Keys.LAST_AYAH] = ayah.coerceAtLeast(1)
+    }
+
+    suspend fun updateLastReadPage(page: Int, surah: Int, ayah: Int = 1) = edit {
+        it[Keys.LAST_PAGE] = page.coerceIn(1, 604)
+        it[Keys.LAST_SURAH] = surah.coerceIn(1, 114)
+        it[Keys.LAST_AYAH] = ayah.coerceAtLeast(1)
     }
 
     suspend fun updateOffset(type: PrayerType, minutes: Int) = edit {

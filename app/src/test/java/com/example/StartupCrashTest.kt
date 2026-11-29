@@ -40,7 +40,8 @@ class StartupCrashTest {
 
         composeRule.onNodeWithTag("nav_qibla").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("qibla_compass_dial").assertExists()
+        // The compass tab is always present, in both sensor-available and unavailable states.
+        composeRule.onNodeWithTag("qibla_tab_compass").assertExists()
 
         composeRule.onNodeWithTag("nav_quran").performClick()
         composeRule.waitForIdle()
@@ -67,6 +68,9 @@ class StartupCrashTest {
         composeRule.onNodeWithTag("mushaf_quick_page_604").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("mushaf_page_card_604").assertExists()
+        // Reader opens in reading-first fullscreen; reveal chrome before using it.
+        composeRule.onNodeWithTag("reader_metadata_overlay").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("surah_back_button").performClick()
         composeRule.waitForIdle()
 
@@ -74,10 +78,11 @@ class StartupCrashTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("continue_reading_card").assertExists().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tanzil_surah_picker").assertExists()
-        composeRule.onNodeWithTag("tanzil_mode_verses").performClick()
+        composeRule.onNodeWithTag("reader_metadata_overlay").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("tanzil_script_simple").performClick()
+        composeRule.onNodeWithTag("tanzil_surah_picker").assertExists()
+        composeRule.onNodeWithTag("medina_book_pager").assertExists()
+        composeRule.onNodeWithTag("next_mushaf_page_button").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("surah_back_button").performClick()
         composeRule.waitForIdle()
@@ -97,6 +102,12 @@ class StartupCrashTest {
         composeRule.onNodeWithTag("dhikr_tab_5").performScrollTo().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("azkar_list_general").assertExists()
+        composeRule.onNodeWithTag("dhikr_tab_6").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("azkar_list_waking_up").assertExists()
+        composeRule.onNodeWithTag("dhikr_tab_7").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("azkar_list_mosque_and_home").assertExists()
 
         composeRule.onNodeWithTag("nav_settings").performClick()
         composeRule.waitForIdle()

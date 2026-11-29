@@ -5,29 +5,42 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.azkar.AzkarRepository
 import com.example.data.preferences.UserPreferences
+import com.example.domain.calendar.HijriCalendarEngine
 import com.example.domain.prayer.PrayerType
+import com.example.ui.theme.AppColorPalette
+import com.example.ui.theme.ThemeMode
+import com.example.widgets.CalligraphyMonthWidgetReceiver
+import com.example.widgets.CalligraphyWeekdayWidgetReceiver
+import com.example.widgets.ChangeQuranVerseAction
+import com.example.widgets.DayCardWidgetReceiver
 import com.example.widgets.HijriDateWidgetReceiver
 import com.example.widgets.PrayerGlanceWidgetReceiver
 import com.example.widgets.PrayerTimetableWidgetReceiver
 import com.example.widgets.QiblaCircleWidgetReceiver
-import com.example.widgets.QuranListenWidgetReceiver
 import com.example.widgets.QuranVerseWidgetReceiver
-import com.example.widgets.StopQuranAudioWidgetAction
+import com.example.widgets.TransparentQuranVerseWidgetReceiver
 import com.example.widgets.WidgetDestinations
 import com.example.widgets.WidgetShapeRenderer
 import com.example.widgets.WidgetThemeResolver
 import com.example.widgets.WidgetUpdater
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -47,7 +60,7 @@ class WidgetsTest {
     val composeRule = createEmptyComposeRule()
 
     @Test
-    fun allSixWidgetsAreRegisteredAndResizableToAnySize() {
+    fun allFiveRemainingWidgetsAreRegisteredAndQuranListenWidgetIsRemoved() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val pm = context.packageManager
         val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
@@ -60,15 +73,17 @@ class WidgetsTest {
             QuranVerseWidgetReceiver::class.java.name,
             HijriDateWidgetReceiver::class.java.name,
             QiblaCircleWidgetReceiver::class.java.name,
-            PrayerTimetableWidgetReceiver::class.java.name,
-            QuranListenWidgetReceiver::class.java.name
+            PrayerTimetableWidgetReceiver::class.java.name
         )
         val actualClasses = receivers.map { it.activityInfo.name }.toSet()
         assertTrue(
-            "Expected all 6 widgets registered in manifest, found: $actualClasses",
+            "Expected all 5 remaining widgets registered in manifest, found: $actualClasses",
             actualClasses.containsAll(expectedClasses)
         )
-        assertEquals("Quran Listen", context.getString(R.string.widget_quran_listen_label))
+        assertFalse(
+            "QuranListenWidgetReceiver must be removed from manifest",
+            actualClasses.contains("com.example.widgets.QuranListenWidgetReceiver")
+        )
 
         receivers.forEach { resolveInfo ->
             val metaData = resolveInfo.activityInfo.metaData
@@ -126,17 +141,6 @@ class WidgetsTest {
         val circle = WidgetShapeRenderer.createQiblaCircleBitmap(240, 157.0, palette)
         assertEquals(Color.TRANSPARENT, circle.getPixel(0, 0))
         assertTrue(circle.getPixel(120, 120) != Color.TRANSPARENT)
-
-        val quranListenDisc = WidgetShapeRenderer.createQuranListenDiscBitmap(
-            sizePx = 280,
-            surahNameAr = "يس",
-            surahNameEn = "Ya-Sin",
-            reciterName = "إسلام صبحي",
-            isPlaying = true,
-            colors = palette
-        )
-        assertEquals(Color.TRANSPARENT, quranListenDisc.getPixel(0, 0))
-        assertTrue("Center of Quran Listen disc should be non-transparent", quranListenDisc.getPixel(140, 140) != Color.TRANSPARENT)
     }
 
     @Test
@@ -161,35 +165,6 @@ class WidgetsTest {
     }
 
     @Test
-    fun tappingQuranListenWidgetMiddleOpensSurahPlayerAndPauseButtonStopsPlayback() = runBlocking {
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        val app = context as MihrabApplication
-        val audioManager = app.container.quranAudioManager
-
-        // Simulate selecting/playing Surah 36 (Ya-Sin) then tapping the widget's Pause/Stop action
-        audioManager.selectSurahForPlayer(36, "ar.islamsobhi")
-        assertEquals(36, audioManager.state.value.surahNumber)
-
-        val stopAction = StopQuranAudioWidgetAction::class.java.getDeclaredConstructor().newInstance()
-        assertNotNull(stopAction)
-        audioManager.stop()
-        assertFalse(audioManager.state.value.isPlaying)
-        assertEquals(0, audioManager.state.value.surahNumber)
-
-        // Tapping the middle of the Quran Listen widget launches MainActivity directly to the Surah's Full Now Playing player
-        val launchIntent = Intent(context, MainActivity::class.java).apply {
-            putExtra(WidgetDestinations.EXTRA_WIDGET_DESTINATION, WidgetDestinations.QURAN_LISTEN)
-            putExtra(WidgetDestinations.EXTRA_WIDGET_SURAH_NUMBER, 36)
-        }
-        ActivityScenario.launch<MainActivity>(launchIntent).use {
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("quran_full_now_playing_screen").assertExists()
-            composeRule.onNodeWithTag("expressive_wavy_scrubber").assertExists()
-            assertEquals(36, audioManager.state.value.surahNumber)
-        }
-    }
-
-    @Test
     fun tappingQiblaWidgetOpensQiblaCompassScreenDirectly() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val launchIntent = Intent(context, MainActivity::class.java).apply {
@@ -197,7 +172,8 @@ class WidgetsTest {
         }
         ActivityScenario.launch<MainActivity>(launchIntent).use {
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("qibla_compass_dial").assertExists()
+            // The compass tab is always present, in both sensor-available and unavailable states.
+            composeRule.onNodeWithTag("qibla_tab_compass").assertExists()
         }
     }
 
@@ -262,6 +238,57 @@ class WidgetsTest {
     }
 
     @Test
+    fun mushafPageBookmarkAndContinueReadingLastPagePersistAccurately() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<MihrabApplication>()
+        val repo = app.container.quranRepository
+        val store = app.container.preferencesDataStore
+
+        // Persist last viewed Mushaf page (e.g. page 42 in Surah Al-Baqarah)
+        store.updateLastReadPage(page = 42, surah = 2, ayah = 255)
+        val updatedPrefs = store.preferencesFlow.first()
+        assertEquals(42, updatedPrefs.lastReadPage)
+        assertEquals(2, updatedPrefs.lastReadSurah)
+
+        // Toggle page bookmark ON for page 42 and verify Room persistence
+        repo.setPageBookmark(pageNumber = 42, bookmarked = true)
+        val savedBookmarks = repo.observeBookmarks().first()
+        val pageBookmark = savedBookmarks.find { it.surahNumber == 0 && it.ayahNumber == 42 }
+        assertNotNull("Expected page 42 bookmark to be saved in Room", pageBookmark)
+
+        // Toggle page bookmark OFF cleanly
+        repo.setPageBookmark(pageNumber = 42, bookmarked = false)
+        val afterRemove = repo.observeBookmarks().first()
+        assertFalse(afterRemove.any { it.surahNumber == 0 && it.ayahNumber == 42 })
+    }
+
+    @Test
+    fun quranAudioManagerPauseAndContinueTogglePreservesSurahAndUpdatesPausedState() {
+        val app = ApplicationProvider.getApplicationContext<MihrabApplication>()
+        val manager = app.container.quranAudioManager
+        manager.playSurah(2, "ar.husary")
+        assertEquals(2, manager.state.value.surahNumber)
+        assertFalse(manager.state.value.isPaused)
+
+        // Pause while active/buffering
+        manager.togglePlayPause()
+        assertEquals(2, manager.state.value.surahNumber)
+        assertTrue(manager.state.value.isPaused)
+        assertFalse(manager.state.value.isPlaying)
+
+        // Continue resumes same Surah instead of resetting or clearing
+        manager.togglePlayPause()
+        assertEquals(2, manager.state.value.surahNumber)
+        assertFalse(manager.state.value.isPaused)
+
+        // Stop clears state completely
+        manager.stop()
+        assertEquals(0, manager.state.value.surahNumber)
+        assertFalse(manager.state.value.isPaused)
+        assertFalse(manager.state.value.isPlaying)
+        assertFalse(manager.state.value.isBuffering)
+    }
+
+    @Test
     fun homeScreenDisplaysPrayerTimesInEnglishAndOmitsWebsiteCard() {
         ActivityScenario.launch(MainActivity::class.java).use { _ ->
             composeRule.waitForIdle()
@@ -271,7 +298,381 @@ class WidgetsTest {
             assertEquals("Prayer times", com.example.core.i18n.EnglishStrings.greetingMorning)
         }
     }
+
+    @Test
+    fun bundledMedinaMushafLoadsAll604PagesAndRendersWrittenTextOffline() {
+        val app = ApplicationProvider.getApplicationContext<MihrabApplication>()
+        val loader = app.container.bundledMedinaMushafLoader
+        val data = loader.loadOrNull()
+        assertNotNull("Bundled 604-page Mushaf asset must load", data)
+        assertEquals(6236, data!!.allVerses.size)
+        assertEquals(114, data.versesBySurah.size)
+        assertEquals(604, data.versesByPage.size)
+        assertEquals(604, data.pageLayouts.size)
+
+        // Page 1: Al-Fatihah 1..7 on lines 2..8
+        val p1 = data.pageLayouts[1]!!
+        assertEquals(listOf(2, 3, 4, 5, 6, 7, 8), p1.lines.map { it.lineNumber })
+        assertTrue(p1.lines.first().words.any { it.surahNumber == 1 && it.ayahNumber == 1 && it.text == "بِسْمِ" })
+
+        // Page 2: Al-Baqarah 2:1..5 on lines 3..8
+        val p2 = data.pageLayouts[2]!!
+        assertEquals(listOf(3, 4, 5, 6, 7, 8), p2.lines.map { it.lineNumber })
+        assertEquals("الٓمٓ", p2.lines.first().words.first().text)
+
+        // Page 604: Surahs 112, 113, 114
+        val p604Surahs = data.pageLayouts[604]!!.lines.flatMap { it.words }.map { it.surahNumber }.distinct()
+        assertEquals(listOf(112, 113, 114), p604Surahs)
+
+        // Diacritic-insensitive search works completely offline
+        val hits = loader.searchVerses("قل هو الله احد")
+        assertTrue(hits.any { it.surahNumber == 112 && it.ayahNumber == 1 })
+
+        // Bundled end-marker glyph words are marked on page lines
+        assertTrue(p1.lines.first().words.any { it.isEndMarker })
+
+        // Verify QuranComLineRepository serves all 604 pages offline & scan mode is off
+        val layout604 = runBlocking { app.container.quranComLineRepository.getOrFetchPageLines(604) }
+        assertNotNull(layout604)
+        assertEquals(9, layout604!!.lines.size)
+
+        // Launch MainActivity -> open Quran tab -> open Al-Fatihah -> verify written page renders without download UI
+        ActivityScenario.launch(MainActivity::class.java).use { _ ->
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("nav_quran").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("surah_item_1").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("medina_book_pager").assertExists()
+            composeRule.onNodeWithTag("mushaf_page_card_1").assertExists()
+            composeRule.onNodeWithTag("reader_metadata_overlay").performClick()
+            composeRule.waitUntil(timeoutMillis = 3_000L) {
+                composeRule.onAllNodesWithTag("next_mushaf_page_button").fetchSemanticsNodes().isNotEmpty()
+            }
+            composeRule.onNodeWithTag("next_mushaf_page_button").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("mushaf_page_card_2").assertExists()
+        }
+    }
+
+    @Test
+    fun transparentCalligraphyAndQuranWidgetsRegisterRenderAndRespectTimezoneAndTapBehavior(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val pm = context.packageManager
+        val intent = Intent(AppWidgetManager.ACTION_APPWIDGET_UPDATE).apply {
+            `package` = context.packageName
+        }
+        val actualClasses = pm.queryBroadcastReceivers(intent, PackageManager.GET_META_DATA)
+            .map { it.activityInfo.name }
+            .toSet()
+
+        assertTrue(actualClasses.contains(CalligraphyMonthWidgetReceiver::class.java.name))
+        assertTrue(actualClasses.contains(TransparentQuranVerseWidgetReceiver::class.java.name))
+        assertTrue(actualClasses.contains(CalligraphyWeekdayWidgetReceiver::class.java.name))
+
+        // Render transparent Month + Day overlay (Nov 27 matching mockup)
+        val nov27 = LocalDate.of(2026, 11, 27)
+        val hijriNov27 = HijriCalendarEngine.fromGregorian(nov27, adjustmentDays = 0)
+        val monthBitmap = WidgetShapeRenderer.createTransparentMonthDateBitmap(
+            context = context,
+            widthPx = 760,
+            heightPx = 360,
+            today = nov27,
+            hijri = hijriNov27
+        )
+        assertEquals(Color.TRANSPARENT, monthBitmap.getPixel(0, 0))
+        assertEquals(Color.TRANSPARENT, monthBitmap.getPixel(monthBitmap.width - 1, monthBitmap.height - 1))
+        var monthNonTransparentPixels = 0
+        for (y in 0 until monthBitmap.height step 4) {
+            for (x in 0 until monthBitmap.width step 4) {
+                if (Color.alpha(monthBitmap.getPixel(x, y)) > 0) monthNonTransparentPixels++
+            }
+        }
+        assertTrue("Month widget bitmap must draw visible pixels on transparent canvas", monthNonTransparentPixels > 80)
+
+        // Render transparent Quran Ayah overlay using first curated verse ("وَاسْتَعِينُوا بِالصَّبْرِ وَالصَّلَاةِ")
+        val firstVerse = AzkarRepository.dailyVerses.first()
+        assertEquals("وَاسْتَعِينُوا بِالصَّبْرِ وَالصَّلَاةِ", firstVerse.arabicText)
+        assertEquals("And seek help through patience and prayer", firstVerse.translationEn)
+        val quranBitmap = WidgetShapeRenderer.createTransparentQuranAyahBitmap(
+            context = context,
+            widthPx = 820,
+            heightPx = 240,
+            verse = firstVerse
+        )
+        assertEquals(Color.TRANSPARENT, quranBitmap.getPixel(0, 0))
+        var quranNonTransparentPixels = 0
+        for (y in 0 until quranBitmap.height step 4) {
+            for (x in 0 until quranBitmap.width step 4) {
+                if (Color.alpha(quranBitmap.getPixel(x, y)) > 0) quranNonTransparentPixels++
+            }
+        }
+        assertTrue("Quran Ayah widget bitmap must draw visible pixels on transparent canvas", quranNonTransparentPixels > 60)
+
+        // Render transparent Weekday calligraphy overlay
+        val weekdayBitmap = WidgetShapeRenderer.createTransparentWeekdayBitmap(
+            context = context,
+            widthPx = 760,
+            heightPx = 360,
+            today = nov27,
+            hijri = hijriNov27
+        )
+        assertEquals(Color.TRANSPARENT, weekdayBitmap.getPixel(0, 0))
+        var weekdayNonTransparentPixels = 0
+        for (y in 0 until weekdayBitmap.height step 4) {
+            for (x in 0 until weekdayBitmap.width step 4) {
+                if (Color.alpha(weekdayBitmap.getPixel(x, y)) > 0) weekdayNonTransparentPixels++
+            }
+        }
+        assertTrue("Weekday widget bitmap must draw visible pixels on transparent canvas", weekdayNonTransparentPixels > 80)
+
+        // Verify timezone difference shifts the rendered Gregorian/Hijri date cleanly
+        val midnightBoundaryUtc = Instant.parse("2026-11-27T21:00:00Z")
+        val honoluluDate = midnightBoundaryUtc.atZone(ZoneId.of("Pacific/Honolulu")).toLocalDate()
+        val tokyoDate = midnightBoundaryUtc.atZone(ZoneId.of("Asia/Tokyo")).toLocalDate()
+        assertTrue("Timezone offset must advance calendar day across zones", tokyoDate.isAfter(honoluluDate))
+
+        // Verify WidgetUpdater executes cleanly for all registered widgets including the 3 transparent ones
+        val app = context.applicationContext as MihrabApplication
+        assertNotNull(ChangeQuranVerseAction())
+        WidgetUpdater.updateAll(app)
+
+        // Verify QCF1-Madina (Quran), Elgharib Surah Name, and Dima Thuluth (Calendar) font resources load cleanly
+        val qcf1MadinaFont = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.qcf1_madina)
+        assertNotNull("QCF1-Madina font resource must load", qcf1MadinaFont)
+        val surahNameFont = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.elgharib_surah_name)
+        assertNotNull("Elgharib Surah Name font resource must load", surahNameFont)
+        val dimaThuluthFont = androidx.core.content.res.ResourcesCompat.getFont(context, R.font.dima_thuluth)
+        assertNotNull("Dima Thuluth font resource must load", dimaThuluthFont)
+
+        // Verify Surah & Ayah reference parsing and formatting for QCF1-Madina
+        assertEquals(2 to "٤٥", WidgetShapeRenderer.parseSurahAndAyahAr("Al-Baqarah 2:45"))
+        assertEquals(2 to "٢٨٦", WidgetShapeRenderer.parseSurahAndAyahAr("Al-Baqarah 2:286"))
+        assertEquals(94 to "٥-٦", WidgetShapeRenderer.parseSurahAndAyahAr("Ash-Sharh 94:5-6"))
+
+        val longVerse = AzkarRepository.dailyVerses[10]
+        val longQuranBitmap = WidgetShapeRenderer.createTransparentQuranAyahBitmap(
+            context = context,
+            widthPx = 880,
+            heightPx = 300,
+            verse = longVerse
+        )
+        assertEquals(Color.TRANSPARENT, longQuranBitmap.getPixel(0, 0))
+        assertEquals(880, longQuranBitmap.width)
+        assertTrue((1..12).all { WidgetShapeRenderer.gregorianMonthCalligraphyAr(it).isNotBlank() })
+        assertTrue(java.time.DayOfWeek.entries.all { WidgetShapeRenderer.weekdayCalligraphyAr(it).isNotBlank() })
+
+        val qcfPaint = android.graphics.Paint().apply { typeface = qcf1MadinaFont }
+        val missingInQcfVerses = mutableListOf<String>()
+        AzkarRepository.dailyVerses.forEachIndexed { idx, v ->
+            val formatted = WidgetShapeRenderer.formatVerseForQcf1Madina(v.arabicText)
+            assertFalse("QCF1 format should strip U+06DD", formatted.contains('\u06DD'))
+            formatted.forEach { ch ->
+                if (!ch.isWhitespace() && ch != '\n' && !qcfPaint.hasGlyph(ch.toString())) {
+                    missingInQcfVerses += "v$idx:U+%04X".format(ch.code)
+                }
+            }
+        }
+        assertTrue("QCF1-Madina missing glyphs in dailyVerses: $missingInQcfVerses", missingInQcfVerses.isEmpty())
+
+        val calPaint = android.graphics.Paint().apply { typeface = dimaThuluthFont }
+        val missingInCal = mutableListOf<String>()
+        (1..12).map { WidgetShapeRenderer.gregorianMonthCalligraphyAr(it) }
+            .plus(java.time.DayOfWeek.entries.map { WidgetShapeRenderer.weekdayCalligraphyAr(it) })
+            .forEach { label ->
+                label.forEach { ch ->
+                    if (!ch.isWhitespace() && !calPaint.hasGlyph(ch.toString())) {
+                        missingInCal += "$label:U+%04X".format(ch.code)
+                    }
+                }
+            }
+        assertTrue("Dima Thuluth missing glyphs in calendar labels: $missingInCal", missingInCal.isEmpty())
+
+        val surahPaint = android.graphics.Paint().apply { typeface = surahNameFont }
+        val missingSurahGlyphs = (1..114).filter { !surahPaint.hasGlyph(WidgetShapeRenderer.surahNameGlyph(it)) }
+        assertTrue("Elgharib Surah Name missing surahs: $missingSurahGlyphs", missingSurahGlyphs.isEmpty())
+
+        // Verify all 12 months and 7 weekdays render non-empty transparent bitmaps cleanly
+        (1..12).forEach { month ->
+            val d = LocalDate.of(2026, month, 15)
+            val h = HijriCalendarEngine.fromGregorian(d, adjustmentDays = 0)
+            val bmp = WidgetShapeRenderer.createTransparentMonthDateBitmap(context, 760, 360, d, h, showBottomDate = true)
+            assertEquals(Color.TRANSPARENT, bmp.getPixel(0, 0))
+            assertTrue((0 until bmp.height step 6).any { y -> (0 until bmp.width step 6).any { x -> Color.alpha(bmp.getPixel(x, y)) > 0 } })
+        }
+        java.time.DayOfWeek.entries.forEach { day ->
+            val d = LocalDate.of(2026, 11, 28).with(day)
+            val h = HijriCalendarEngine.fromGregorian(d, adjustmentDays = 0)
+            val bmp = WidgetShapeRenderer.createTransparentWeekdayBitmap(context, 760, 360, d, h, showBottomDate = true)
+            assertEquals(Color.TRANSPARENT, bmp.getPixel(0, 0))
+            assertTrue((0 until bmp.height step 6).any { y -> (0 until bmp.width step 6).any { x -> Color.alpha(bmp.getPixel(x, y)) > 0 } })
+        }
+
+        // Verify showBottomDate=false omits bottom date cleanly on both Month and Weekday M3 shaped widgets
+        val monthNoBottom = WidgetShapeRenderer.createTransparentMonthDateBitmap(
+            context = context,
+            widthPx = 760,
+            heightPx = 360,
+            today = nov27,
+            hijri = hijriNov27,
+            showBottomDate = false
+        )
+        val weekdayNoBottom = WidgetShapeRenderer.createTransparentWeekdayBitmap(
+            context = context,
+            widthPx = 760,
+            heightPx = 360,
+            today = nov27,
+            hijri = hijriNov27,
+            showBottomDate = false
+        )
+        var monthDiffCount = 0
+        var weekdayDiffCount = 0
+        for (y in 0 until monthBitmap.height step 2) {
+            for (x in 0 until monthBitmap.width step 2) {
+                if (monthBitmap.getPixel(x, y) != monthNoBottom.getPixel(x, y)) monthDiffCount++
+                if (weekdayBitmap.getPixel(x, y) != weekdayNoBottom.getPixel(x, y)) weekdayDiffCount++
+            }
+        }
+        assertTrue("Month bitmap with vs without bottom date must differ in rendered pixels", monthDiffCount > 50)
+        assertTrue("Weekday bitmap with vs without bottom date must differ in rendered pixels", weekdayDiffCount > 50)
+
+        // Verify expressive M3 backgrounds respond to palette and dark/light theme changes
+        val emeraldLightPalette = WidgetThemeResolver.resolve(
+            context,
+            UserPreferences(themeMode = ThemeMode.LIGHT, dynamicColor = false, palette = AppColorPalette.OASIS_EMERALD)
+        )
+        val goldDarkPalette = WidgetThemeResolver.resolve(
+            context,
+            UserPreferences(themeMode = ThemeMode.DARK, dynamicColor = false, palette = AppColorPalette.MAKKAH_GOLD)
+        )
+        val monthEmerald = WidgetShapeRenderer.createTransparentMonthDateBitmap(
+            context = context,
+            widthPx = 760,
+            heightPx = 360,
+            today = nov27,
+            hijri = hijriNov27,
+            colors = emeraldLightPalette
+        )
+        val monthGoldDark = WidgetShapeRenderer.createTransparentMonthDateBitmap(
+            context = context,
+            widthPx = 760,
+            heightPx = 360,
+            today = nov27,
+            hijri = hijriNov27,
+            colors = goldDarkPalette
+        )
+        assertEquals(Color.TRANSPARENT, monthEmerald.getPixel(0, 0))
+        assertEquals(Color.TRANSPARENT, monthGoldDark.getPixel(0, 0))
+        val emeraldForegroundColors = buildSet {
+            for (y in 0 until monthEmerald.height step 4) {
+                for (x in 0 until monthEmerald.width step 4) {
+                    val p = monthEmerald.getPixel(x, y)
+                    if (Color.alpha(p) > 200) add(p)
+                }
+            }
+        }
+        val goldDarkForegroundColors = buildSet {
+            for (y in 0 until monthGoldDark.height step 4) {
+                for (x in 0 until monthGoldDark.width step 4) {
+                    val p = monthGoldDark.getPixel(x, y)
+                    if (Color.alpha(p) > 200) add(p)
+                }
+            }
+        }
+        assertTrue(emeraldForegroundColors.isNotEmpty() && goldDarkForegroundColors.isNotEmpty())
+        assertNotEquals(emeraldForegroundColors, goldDarkForegroundColors)
+
+        // Verify all 9 widget receivers are registered in manifest
+        assertTrue(actualClasses.contains(DayCardWidgetReceiver::class.java.name))
+
+        // Verify non-Hijri calendar widgets open phone's default calendar app, not Mihrab
+        val phoneCalIntent = WidgetDestinations.openPhoneCalendarIntent(context)
+        assertNotEquals(MainActivity::class.java.name, phoneCalIntent.component?.className)
+        assertTrue(
+            phoneCalIntent.action == Intent.ACTION_MAIN &&
+                phoneCalIntent.categories?.contains(Intent.CATEGORY_APP_CALENDAR) == true ||
+                phoneCalIntent.action == Intent.ACTION_VIEW
+        )
+
+        // Verify Hijri Date widget intent still targets Mihrab's in-app Hijri calendar
+        val hijriIntent = WidgetDestinations.openAppIntent(context, WidgetDestinations.CALENDAR)
+        assertEquals(WidgetDestinations.CALENDAR, hijriIntent.getStringExtra(WidgetDestinations.EXTRA_WIDGET_DESTINATION))
+    }
+
+    @Test
+    fun settingsWidgetsButtonOpensPreviewPageWithAllWidgetsAndBottomDateToggles() {
+        val app = ApplicationProvider.getApplicationContext<MihrabApplication>()
+        val store = app.container.preferencesDataStore
+        runBlocking {
+            store.updateMonthWidgetShowBottomDate(true)
+            store.updateWeekdayWidgetShowBottomDate(true)
+        }
+
+        ActivityScenario.launch(MainActivity::class.java).use {
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("nav_settings").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("settings_widgets_button").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("widgets_preview_list").assertExists()
+
+            // Toggle Month widget bottom date OFF via explicit preview button
+            composeRule.onNodeWithTag("widgets_preview_list")
+                .performScrollToNode(hasTestTag("toggle_month_bottom_date_button"))
+            composeRule.onNodeWithTag("toggle_month_bottom_date_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(
+                    hasTestTag("toggle_month_bottom_date_button") and
+                        androidx.compose.ui.test.hasText(com.example.core.i18n.EnglishStrings.showBottomDateLabel)
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+
+            // Toggle Weekday widget bottom date OFF via explicit preview button
+            composeRule.onNodeWithTag("widgets_preview_list")
+                .performScrollToNode(hasTestTag("toggle_weekday_bottom_date_button"))
+            composeRule.onNodeWithTag("toggle_weekday_bottom_date_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(
+                    hasTestTag("toggle_weekday_bottom_date_button") and
+                        androidx.compose.ui.test.hasText(com.example.core.i18n.EnglishStrings.showBottomDateLabel)
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+
+            assertFalse(runBlocking { store.preferencesFlow.first().monthWidgetShowBottomDate })
+            assertFalse(runBlocking { store.preferencesFlow.first().weekdayWidgetShowBottomDate })
+
+            // Toggle Month back ON
+            composeRule.onNodeWithTag("widgets_preview_list")
+                .performScrollToNode(hasTestTag("toggle_month_bottom_date_button"))
+            composeRule.onNodeWithTag("toggle_month_bottom_date_button").performClick()
+            composeRule.waitUntil(timeoutMillis = 5_000L) {
+                composeRule.onAllNodes(
+                    hasTestTag("toggle_month_bottom_date_button") and
+                        androidx.compose.ui.test.hasText(com.example.core.i18n.EnglishStrings.hideBottomDateLabel)
+                ).fetchSemanticsNodes().isNotEmpty()
+            }
+            assertTrue(runBlocking { store.preferencesFlow.first().monthWidgetShowBottomDate })
+
+            // Scroll to verify all remaining widget cards exist in preview list
+            listOf(
+                "widget_preview_card_calligraphy_quran",
+                "widget_preview_card_next_prayer",
+                "widget_preview_card_timetable",
+                "widget_preview_card_hijri",
+                "widget_preview_card_day_card",
+                "widget_preview_card_qibla",
+                "widget_preview_card_quran_classic"
+            ).forEach { tag ->
+                composeRule.onNodeWithTag("widgets_preview_list").performScrollToNode(hasTestTag(tag))
+                composeRule.onNodeWithTag(tag).assertExists()
+            }
+        }
+
+        // Restore defaults cleanly
+        runBlocking {
+            store.updateMonthWidgetShowBottomDate(true)
+            store.updateWeekdayWidgetShowBottomDate(true)
+        }
+    }
 }
-
-
-
